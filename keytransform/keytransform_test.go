@@ -111,3 +111,40 @@ func TestSuitePrefixTransform(t *testing.T) {
 	ktds := kt.Wrap(mpds, kt.PrefixTransform{Prefix: ds.NewKey("/foo")})
 	dstest.SubtestAll(t, ktds)
 }
+
+func TestPrefixTransformPrefixedKey(t *testing.T) {
+	ctx := context.Background()
+
+	mpds := ds.NewMapDatastore()
+	ktds := kt.Wrap(mpds, kt.PrefixTransform{Prefix: ds.NewKey("/foo")})
+
+	require.NoError(t, ktds.Put(ctx, ds.NewKey("/bar"), []byte("bar")))
+	require.NoError(t, ktds.Put(ctx, ds.NewKey("/foo/bar"), []byte("foo/bar")))
+
+	// "/foo/bar" must not alias "/bar".
+	v, err := ktds.Get(ctx, ds.NewKey("/bar"))
+	require.NoError(t, err)
+	require.Equal(t, []byte("bar"), v)
+
+	v, err = ktds.Get(ctx, ds.NewKey("/foo/bar"))
+	require.NoError(t, err)
+	require.Equal(t, []byte("foo/bar"), v)
+
+	// Both keys must come back out of a query unchanged.
+	r, err := ktds.Query(ctx, dsq.Query{KeysOnly: true})
+	require.NoError(t, err)
+	entries, err := r.Rest()
+	require.NoError(t, err)
+
+	keys := ds.EntryKeys(entries)
+	slices.SortFunc(keys, func(a, b ds.Key) int {
+		return a.Compare(b)
+	})
+	require.Equal(t, strsToKeys([]string{"/bar", "/foo/bar"}), keys)
+
+	// Deleting one must not delete the other.
+	require.NoError(t, ktds.Delete(ctx, ds.NewKey("/foo/bar")))
+	has, err := ktds.Has(ctx, ds.NewKey("/bar"))
+	require.NoError(t, err)
+	require.True(t, has)
+}
