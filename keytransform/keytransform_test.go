@@ -100,6 +100,65 @@ func strsToKeys(strs []string) []ds.Key {
 	return keys
 }
 
+// reversePair reverses the namespaces of a key, so it preserves neither key
+// order nor key prefixes.
+var reversePair = &kt.Pair{
+	Convert: func(k ds.Key) ds.Key { return k.Reverse() },
+	Invert:  func(k ds.Key) ds.Key { return k.Reverse() },
+}
+
+func TestQueryKeyFilters(t *testing.T) {
+	ctx := context.Background()
+
+	put := func(t *testing.T, d ds.Datastore, keys ...string) {
+		t.Helper()
+		for _, k := range keys {
+			require.NoError(t, d.Put(ctx, ds.NewKey(k), []byte(k)))
+		}
+	}
+
+	run := func(t *testing.T, d ds.Datastore, f dsq.Filter) []string {
+		t.Helper()
+		r, err := d.Query(ctx, dsq.Query{Filters: []dsq.Filter{f}})
+		require.NoError(t, err)
+
+		e, err := r.Rest()
+		require.NoError(t, err)
+
+		keys := make([]string, 0, len(e))
+		for _, entry := range e {
+			keys = append(keys, entry.Key)
+		}
+		slices.Sort(keys)
+		return keys
+	}
+
+	t.Run("key prefix under a prefix transform", func(t *testing.T) {
+		ktds := kt.Wrap(ds.NewMapDatastore(), kt.PrefixTransform{Prefix: ds.NewKey("/foo")})
+		put(t, ktds, "/a/1", "/abc")
+
+		// "/a/" selects the children of /a, so /abc must not come back.
+		keys := run(t, ktds, dsq.FilterKeyPrefix{Prefix: "/a/"})
+		require.Equal(t, []string{"/a/1"}, keys)
+	})
+
+	t.Run("key compare under a prefix transform", func(t *testing.T) {
+		ktds := kt.Wrap(ds.NewMapDatastore(), kt.PrefixTransform{Prefix: ds.NewKey("/foo")})
+		put(t, ktds, "/a.", "/b")
+
+		keys := run(t, ktds, dsq.FilterKeyCompare{Op: dsq.LessThan, Key: "/a/"})
+		require.Equal(t, []string{"/a."}, keys)
+	})
+
+	t.Run("key prefix under a transform that is not a prefix", func(t *testing.T) {
+		ktds := kt.Wrap(ds.NewMapDatastore(), reversePair)
+		put(t, ktds, "/a/1", "/b/1")
+
+		keys := run(t, ktds, dsq.FilterKeyPrefix{Prefix: "/a/"})
+		require.Equal(t, []string{"/a/1"}, keys)
+	})
+}
+
 func TestSuiteDefaultPair(t *testing.T) {
 	mpds := dstest.NewTestDatastore(true)
 	ktds := kt.Wrap(mpds, pair)

@@ -114,12 +114,22 @@ func (d *Datastore) prepareQuery(q dsq.Query) (naive, child dsq.Query) {
 	// Always let the child handle the key prefix.
 	child.Prefix = d.ConvertKey(ds.NewKey(child.Prefix)).String()
 
-	// Check if the key transform is order-preserving so we can use the
-	// child datastore's built-in ordering.
+	// A PrefixTransform maps a key to the plain concatenation of its prefix
+	// and that key. That makes it order-preserving, so the child datastore's
+	// built-in ordering can be used, and it also makes the raw key strings in
+	// the query filters mappable onto the child's key space by prepending the
+	// same prefix. No other transform gives us either property.
+	var keyPrefix string
 	orderPreserving := false
-	switch d.KeyTransform.(type) {
-	case PrefixTransform, *PrefixTransform:
-		orderPreserving = true
+	switch t := d.KeyTransform.(type) {
+	case PrefixTransform:
+		keyPrefix, orderPreserving = t.Prefix.String(), true
+	case *PrefixTransform:
+		keyPrefix, orderPreserving = t.Prefix.String(), true
+	}
+	if keyPrefix == "/" {
+		// The root prefix is the identity on keys.
+		keyPrefix = ""
 	}
 
 	// Try to let the child handle ordering.
@@ -165,30 +175,39 @@ orders:
 		case dsq.FilterValueCompare, *dsq.FilterValueCompare:
 			continue
 		case dsq.FilterKeyCompare:
-			child.Filters[i] = dsq.FilterKeyCompare{
-				Op:  f.Op,
-				Key: d.ConvertKey(ds.NewKey(f.Key)).String(),
+			if orderPreserving {
+				child.Filters[i] = dsq.FilterKeyCompare{
+					Op:  f.Op,
+					Key: keyPrefix + f.Key,
+				}
+				continue
 			}
-			continue
 		case *dsq.FilterKeyCompare:
-			child.Filters[i] = &dsq.FilterKeyCompare{
-				Op:  f.Op,
-				Key: d.ConvertKey(ds.NewKey(f.Key)).String(),
+			if orderPreserving {
+				child.Filters[i] = &dsq.FilterKeyCompare{
+					Op:  f.Op,
+					Key: keyPrefix + f.Key,
+				}
+				continue
 			}
-			continue
 		case dsq.FilterKeyPrefix:
-			child.Filters[i] = dsq.FilterKeyPrefix{
-				Prefix: d.ConvertKey(ds.NewKey(f.Prefix)).String(),
+			if orderPreserving {
+				child.Filters[i] = dsq.FilterKeyPrefix{
+					Prefix: keyPrefix + f.Prefix,
+				}
+				continue
 			}
-			continue
 		case *dsq.FilterKeyPrefix:
-			child.Filters[i] = &dsq.FilterKeyPrefix{
-				Prefix: d.ConvertKey(ds.NewKey(f.Prefix)).String(),
+			if orderPreserving {
+				child.Filters[i] = &dsq.FilterKeyPrefix{
+					Prefix: keyPrefix + f.Prefix,
+				}
+				continue
 			}
-			continue
 		}
 
-		// Not a known filter, defer to the naive implementation.
+		// Not a known filter, or a key filter that cannot be mapped onto the
+		// child's key space; defer to the naive implementation.
 		naive.Filters = q.Filters
 		child.Filters = nil
 		naive.Offset = q.Offset
