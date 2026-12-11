@@ -193,7 +193,9 @@ func (k Key) Name() string {
 //	NewKey("/Comedy/MontyPython/Actor").Instance("JohnClesse")
 //	NewKey("/Comedy/MontyPython/Actor:JohnCleese")
 func (k Key) Instance(s string) Key {
-	return NewKey(k.string + ":" + s)
+	// Clean s on its own first. Appending it before cleaning would let ".."
+	// in s resolve against this key's own namespaces and climb out of it.
+	return NewKey(k.string + ":" + NewKey(s).String()[1:])
 }
 
 // Path returns the "path" of this key (parent + type).
@@ -237,7 +239,9 @@ func (k Key) Child(k2 Key) Key {
 //	NewKey("/Comedy/MontyPython").ChildString("Actor:JohnCleese")
 //	NewKey("/Comedy/MontyPython/Actor:JohnCleese")
 func (k Key) ChildString(s string) Key {
-	return NewKey(k.string + "/" + s)
+	// Clean s on its own first. Appending it before cleaning would let ".."
+	// in s resolve against this key's own namespaces and climb out of it.
+	return k.Child(NewKey(s))
 }
 
 // IsAncestorOf returns whether this key is a prefix of `other`
