@@ -98,6 +98,61 @@ func TestKeyAncestry(t *testing.T) {
 	require.Equal(t, k1.Path().String(), k2.Parent().Path().String())
 }
 
+func TestChildStringDoesNotEscapeParent(t *testing.T) {
+	parent := NewKey("/A/B")
+
+	tests := []struct {
+		name string
+		s    string
+		want string
+	}{
+		{name: "plain", s: "C", want: "/A/B/C"},
+		{name: "nested", s: "C/D", want: "/A/B/C/D"},
+		{name: "leading slash", s: "/C", want: "/A/B/C"},
+		{name: "empty", s: "", want: "/A/B"},
+		{name: "dot", s: ".", want: "/A/B"},
+		{name: "dot dot", s: "..", want: "/A/B"},
+		{name: "dot dot prefix", s: "../C", want: "/A/B/C"},
+		{name: "dot dot inside", s: "C/../../D", want: "/A/B/D"},
+		{name: "dot dot above root", s: "../../../../C", want: "/A/B/C"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := parent.ChildString(tt.s)
+			require.Equal(t, tt.want, got.String())
+			// ChildString is documented as a string helper for Child, so the
+			// two must agree.
+			require.Equal(t, parent.Child(NewKey(tt.s)).String(), got.String())
+			require.True(t, got.Equal(parent) || got.IsDescendantOf(parent),
+				"ChildString(%q) escaped %s", tt.s, parent)
+		})
+	}
+}
+
+func TestInstanceDoesNotEscapeKey(t *testing.T) {
+	key := NewKey("/A/B/Actor")
+
+	tests := []struct {
+		name string
+		s    string
+		want string
+	}{
+		{name: "plain", s: "JohnCleese", want: "/A/B/Actor:JohnCleese"},
+		{name: "empty", s: "", want: "/A/B/Actor:"},
+		{name: "nested", s: "x/y", want: "/A/B/Actor:x/y"},
+		{name: "dot dot prefix", s: "../x", want: "/A/B/Actor:x"},
+		{name: "dot dot above root", s: "x/../../../../etc", want: "/A/B/Actor:etc"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := key.Instance(tt.s)
+			require.Equal(t, tt.want, got.String())
+			require.True(t, got.IsDescendantOf(key.Parent()),
+				"Instance(%q) escaped %s", tt.s, key.Parent())
+		})
+	}
+}
+
 func TestType(t *testing.T) {
 	k1 := NewKey("/A/B/C:c")
 	k2 := NewKey("/A/B/C:c/D:d")
