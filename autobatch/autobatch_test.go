@@ -257,3 +257,62 @@ func checkKeyRange(t *testing.T, keymap map[ds.Key]int, keys []ds.Key,
 		}
 	}
 }
+
+type failingCommitBatch struct {
+	ds.Batch
+	commitErr error
+}
+
+func (b *failingCommitBatch) Commit(ctx context.Context) error {
+	if b.commitErr != nil {
+		return b.commitErr
+	}
+	return b.Batch.Commit(ctx)
+}
+
+type failingCommitDS struct {
+	ds.Batching
+	commitErr error
+}
+
+func (d *failingCommitDS) Batch(ctx context.Context) (ds.Batch, error) {
+	b, err := d.Batching.Batch(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &failingCommitBatch{Batch: b, commitErr: d.commitErr}, nil
+}
+
+func TestFlushAndSyncPreserveBufferOnCommitError(t *testing.T) {
+	ctx := context.Background()
+	commitErr := ds.ErrBatchUnsupported
+	child := &failingCommitDS{Batching: ds.NewMapDatastore(), commitErr: commitErr}
+	ab := NewAutoBatching(child, 10)
+
+	k1 := ds.NewKey("/a/1")
+	if err := ab.Put(ctx, k1, []byte("v1")); err != nil {
+		t.Fatal(err)
+	}
+	if err := ab.Flush(ctx); err != commitErr {
+		t.Fatalf("expected commitErr, got %v", err)
+	}
+	if got, err := ab.Get(ctx, k1); err != nil || string(got) != "v1" {
+		t.Fatalf("Flush lost buffered key on commit failure: got (%q, %v)", got, err)
+	}
+
+	if err := ab.Sync(ctx, ds.NewKey("/a")); err != commitErr {
+		t.Fatalf("expected commitErr from Sync, got %v", err)
+	}
+	if got, err := ab.Get(ctx, k1); err != nil || string(got) != "v1" {
+		t.Fatalf("Sync lost buffered key on commit failure: got (%q, %v)", got, err)
+	}
+
+	// Once commit succeeds, Flush commits to child and clears buffer.
+	child.commitErr = nil
+	if err := ab.Flush(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := child.Get(ctx, k1); err != nil || string(got) != "v1" {
+		t.Fatalf("expected committed value in child, got (%q, %v)", got, err)
+	}
+}
