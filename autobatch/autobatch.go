@@ -77,6 +77,7 @@ func (d *Datastore) Sync(ctx context.Context, prefix ds.Key) error {
 		return err
 	}
 
+	var synced []ds.Key
 	for k, o := range d.buffer {
 		if !(k.Equal(prefix) || k.IsDescendantOf(prefix)) {
 			continue
@@ -92,10 +93,18 @@ func (d *Datastore) Sync(ctx context.Context, prefix ds.Key) error {
 			return err
 		}
 
+		synced = append(synced, k)
+	}
+
+	if err := b.Commit(ctx); err != nil {
+		return err
+	}
+
+	for _, k := range synced {
 		delete(d.buffer, k)
 	}
 
-	return b.Commit(ctx)
+	return nil
 }
 
 // Flush flushes the current batch to the underlying datastore.
@@ -116,10 +125,14 @@ func (d *Datastore) Flush(ctx context.Context) error {
 			return err
 		}
 	}
-	// clear out buffer
+	if err := b.Commit(ctx); err != nil {
+		return err
+	}
+
+	// clear out buffer only after commit succeeds
 	clear(d.buffer)
 
-	return b.Commit(ctx)
+	return nil
 }
 
 // Has checks if a key is stored.
